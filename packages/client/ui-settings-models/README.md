@@ -77,6 +77,10 @@ Empty pi-ai capacity fields display `1M` for the context window and `128K` for m
 
 A pi-ai provider row is a plugin row whose whole form is one route's profile; a configuration layer such as a deployment's home patch adds a provider with one. The page recognizes the row's namespace by its form, which declares the fields of an entry of the `llm-pi-ai` row's `providers` dictionary, and shows the route as a pi-ai card that reads and writes at the root of that namespace. It offers no deletion for the row, and the add card refuses its provider ID. A typed key is stored under the credential reference the row names. Whether a changed field is saved is the configuration editor's decision: it refuses a row that a home patch or an overlay adds, and the card shows the refusal. While the profile patch holds no override of the row, a cleared field returns to the config the row runs with. The providers a person adds stay in the dictionary and remain editable beside it.
 
+### Auto-sync
+
+The page keeps a route's model list current without a manual refresh. When the **auto-sync** toggle is on, after each load it force-live interrogates every configured pi-ai route's endpoint (`forceLive`) and writes the models that endpoint advertises **add-only** into that route's `models` list. A model a route already serves is kept verbatim, so user-tuned entries survive; a route with nothing new is left untouched. The toggle is off by default because the action asks each endpoint over the wire on every page open, and the choice is stored in `dsh.modelsSettings.autoSync`.
+
 ### First-run dialogs
 
 After the versioned notice step completes, the DeepSeek step projects first-run readiness from the same joined snapshot. ANY provider the user can already reach ends it without rendering; only a user with none is asked for the official DeepSeek key. Configure later completes only this coordinator pass, and an absent adapter, inactive route, failed join, read-only deployment, or unusable capability completes the step without rendering — Models remains the diagnostic surface.
