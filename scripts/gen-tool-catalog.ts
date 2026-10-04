@@ -85,6 +85,7 @@ import * as StagehandBrowserTools from '@deepseek-ai/dsh-experimental-browser-us
 import TeamService from '@deepseek-ai/dsh-agent-team'
 import * as ToolTeam from '@deepseek-ai/dsh-tool-agent-team'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
+import * as ToolTypesafe from '@deepseek-ai/dsh-tool-typesafe'
 import type PluginManager from '@deepseek-ai/dsh-plugin-manager'
 import * as PluginManagerTools from '@deepseek-ai/dsh-plugin-manager/tools'
 import type PluginMarket from '@deepseek-ai/dsh-plugin-market'
@@ -772,6 +773,30 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-typesafe',
+    dir: 'tool-typesafe',
+    source: 'packages/typesafe/tool-typesafe/src/index.ts',
+    requires: ['ctx.tools', 'a TypeSafe API key from the credentials service or the launching environment'],
+    writes: ['tool/call', 'tool/result'],
+    async mount(ctx) {
+      // The key resolves per call, so the catalog boots the tool with its defaults.
+      await ctx.plugin(ToolTypesafe, {})
+    },
+    note:
+      'typesafe_decide sends one state and its typed questions to TypeSafe System One and returns the structured answers unchanged; the request, the answer vocabulary, and the credential layers are the package README.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-working-directory',
+    dir: 'tool-working-directory',
+    source: 'packages/session/tool-working-directory/src/index.ts',
+    requires: ['ctx.tools', 'ctx.workingDirectory'],
+    writes: ['tool/call', 'working-directory/change', 'user context for directory changes', 'tool/result'],
+    async mount(ctx) {
+      await ctx.plugin(ToolWorkingDirectory)
+    },
+    note: 'Reads or changes the calling Session directory. Existing shells and processes retain their own directories; origin metadata and permission roots stay fixed.',
   },
   {
     pkg: '@deepseek-ai/dsh-experimental-tool-worktree',

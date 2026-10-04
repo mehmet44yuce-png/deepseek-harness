@@ -55,6 +55,8 @@
 | `@deepseek-ai/dsh-tool-agent-team` | `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update` | `ctx.tools`, `ctx.systemPrompt`, `ctx.agentTeams`, `ctx.subagents`, `an exact live Team member Agent` | `tool/call`, `team/task`, `tool/result` | - | 四个任务板工具共享 subagent 树的根 Session。在根 Session 开启 Team 模式，会在标准 subagent 委派和控制工具之外增加任务板指导。标准 subagent 控制工具提供必需身份，不受 Team 模式影响；其结果汇报要求仅在 Team 模式关闭时出现。 |
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
 | `@deepseek-ai/dsh-experimental-tool-worktree` | `enter_worktree`, `exit_worktree` | `ctx.tools`, `ctx.worktrees`, `a calling Agent` | `tool/call`, `Git branch and checkout`, `workspace-root/change`, `tool/result` | - | 在 Web 和 Desktop 上通过变更请求与工作树组合包启用；其他 profile 可以选择独立组合包。`enter_worktree` 把 Session 移入名称在它所在检出的池中选中的工作树，没有同名工作树时在现有写权限下从固定的本地提交创建新分支与检出目录。`exit_worktree` 把 Session 送回它来自的检出目录；分支与检出目录保留。 |
+| `@deepseek-ai/dsh-tool-typesafe` | `typesafe_decide` | `ctx.tools`、`来自凭据服务或启动环境的 TypeSafe API 密钥` | `tool/call`、`tool/result` | - | typesafe_decide 把一份状态及其类型化问题发送给 TypeSafe System One，并原样返回结构化答案；请求、答案词汇与凭据层见包 README。 |
+| `@deepseek-ai/dsh-tool-working-directory` | `working_directory` | `ctx.tools`, `ctx.workingDirectory` | `tool/call`, `working-directory/change`, `user context for directory changes`, `tool/result` | - | 读取或改变调用方 Session 的目录。已有 shell 和进程保留自己的目录；原始元数据和权限根目录保持不变。 |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`、`ctx.workflowEngine`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents the script children)` | `tool/call`、`tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-workspace-dependencies` | `load_workspace_dependencies` | `ctx.tools` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt`、`ctx.agents` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
@@ -2962,6 +2964,159 @@ subagent_oar 工具在为外部提供方配置的别名之间选择。本目录�
 来源：[`packages/todo/tool-todo/src/index.ts`](../packages/todo/tool-todo/src/index.ts)
 
 todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。
+
+<a id="deepseek-aidsh-tool-typesafe"></a>
+
+## `@deepseek-ai/dsh-tool-typesafe`
+
+### `typesafe_decide`
+
+针对一份状态，用 TypeSafe System One 模型（Jev）提出类型化问题，并取回下一步可直接使用的结构化答案。一次调用可提出多个窄问题：每个问题都独立、并行地针对同一状态判断，因此增加问题几乎不改变响应时间。用 `choice` 从带标签的集合中选出一项，其中 `criteria` 把每个选项映射到它描述的情形；用 `score` 按 `criteria` 中从低到高的等级描述评分；用 `noul` 提出是/否问题并返回为“是”的概率。每个问题都需要唯一的 `id`，答案按同一 id 返回。优先使用它，而不是自行猜测分类、概率或评分。`choice` 与 `score` 的答案带有 `confidence`：请报告它，并把低置信度的答案视为不确定，而不是已确定。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "state": {
+      "description": "The content the questions judge: text, or structured JSON when the questions refer to fields. Include only the context the questions need."
+    },
+    "questions": {
+      "type": "array",
+      "description": "Questions to judge against `state`. Each is evaluated on its own, so ask one narrow thing per question instead of one broad question.",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Unique id for this question; its answer returns under the same id."
+              },
+              "type": {
+                "type": "string",
+                "description": "Pick one option from `criteria`.",
+                "const": "choice"
+              },
+              "instructions": {
+                "description": "The question to answer about `state`: a string, or structured JSON that holds the question in one field and the data it refers to in others."
+              },
+              "criteria": {
+                "type": "object",
+                "description": "Every option the answer may choose, mapped to the situation that option describes.",
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "instructions",
+              "criteria"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Unique id for this question; its answer returns under the same id."
+              },
+              "type": {
+                "type": "string",
+                "description": "Answer a yes/no question with the probability of yes.",
+                "const": "noul"
+              },
+              "instructions": {
+                "description": "The question to answer about `state`: a string, or structured JSON that holds the question in one field and the data it refers to in others."
+              },
+              "criteria": {
+                "type": "object",
+                "description": "Optional descriptions of what yes and no mean, keyed `true` and `false`.",
+                "additionalProperties": false,
+                "properties": {
+                  "true": {
+                    "description": "What yes means."
+                  },
+                  "false": {
+                    "description": "What no means."
+                  }
+                }
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "instructions"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Unique id for this question; its answer returns under the same id."
+              },
+              "type": {
+                "type": "string",
+                "description": "Score the state against ordered levels.",
+                "const": "score"
+              },
+              "instructions": {
+                "description": "The question to answer about `state`: a string, or structured JSON that holds the question in one field and the data it refers to in others."
+              },
+              "criteria": {
+                "type": "array",
+                "description": "Level descriptions from lowest to highest; the answer scores against them.",
+                "items": {}
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "instructions",
+              "criteria"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "state",
+    "questions"
+  ]
+}
+```
+
+来源：[`packages/typesafe/tool-typesafe/src/index.ts`](../packages/typesafe/tool-typesafe/src/index.ts)
+
+typesafe_decide 把一份状态及其类型化问题发送给 TypeSafe System One，并原样返回结构化答案；请求、答案词汇与凭据层见包 README。
+
+<a id="deepseek-aidsh-tool-working-directory"></a>
+
+## `@deepseek-ai/dsh-tool-working-directory`
+
+### `working_directory`
+
+读取当前工作目录，或通过 cd 改变它。相对路径使用当前目录。已有 shell 和运行中的进程保留自己的目录。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "cd": {
+      "type": "string",
+      "description": "Existing directory to enter. Omit to read the current directory."
+    }
+  }
+}
+```
+
+来源：[`packages/session/tool-working-directory/src/index.ts`](../packages/session/tool-working-directory/src/index.ts)
+
+读取或改变调用方 Session 的目录。已有 shell 和进程保留自己的目录；原始元数据和权限根目录保持不变。
 
 <a id="deepseek-aidsh-experimental-tool-worktree"></a>
 
