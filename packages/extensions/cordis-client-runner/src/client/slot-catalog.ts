@@ -6006,6 +6006,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-agent-preset AgentPresetSection id \'agent-presets\'',
       'client-ui-settings-account AccountSection id \'account\'',
       'client-ui-settings-general GeneralSection id \'general\'',
+      'client-ui-settings-git-update GitUpdateSection id \'git-update\'',
       'client-ui-settings-models ModelsSection id \'models\'',
     ],
     replaceRisk: 'none',
