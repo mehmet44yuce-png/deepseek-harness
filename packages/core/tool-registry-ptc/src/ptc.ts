@@ -7,6 +7,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { PtcDispatchLog } from './runtime-types.ts'
 import { symbols, type Context } from '@deepseek-ai/cordis'
@@ -134,6 +135,37 @@ function resolveFlavor(runtime: PtcRuntime): RunCodeFlavor {
   return runtime.programFormat === 'function-body' ? TYPESCRIPT_FUNCTION_FLAVOR : TYPESCRIPT_FLAVOR
 }
 
+
+/**
+ * Root call ids each in-process Session has run a program under. Provider tool
+ * call ids are only unique within one response (some providers return six-digit
+ * ids that collide in a long Session), while sub-call ids must stay unique
+ * across the whole stored log or it fails to load.
+ */
+const programRoots = new WeakMap<object, Set<string>>()
+
+/**
+ * Prefix for one run's sub-call ids: the plain `<callId>:ptc:` while this
+ * lifecycle has seen the Session's whole log and not yet this call id, otherwise
+ * `<callId>:ptc:<run tag>.` with a random tag. A restored or forked Session's
+ * earlier programs ran in another lifecycle, so its runs are always tagged.
+ * @param exec - the run_code call's context.
+ * @returns the prefix each numbered sub-call id extends.
+ */
+function subCallPrefix(exec: ToolRunContext): string {
+  const callId = String(exec.callId)
+  const plain = `${callId}:ptc:`
+  const session = exec.agent?.session
+  if (session === undefined) return plain
+  let roots = programRoots.get(session)
+  if (roots === undefined) {
+    roots = new Set()
+    programRoots.set(session, roots)
+  }
+  const repeated = session.firstLifecycleSeq > 0 || roots.has(callId)
+  roots.add(callId)
+  return repeated ? `${plain}${randomUUID().slice(0, 8)}.` : plain
+}
 
 /**
  * Snapshot one binding call's argument as lossless JSON, then snapshot that
@@ -420,6 +452,7 @@ export function createRunCodeTransport(
         callSignal.addEventListener('abort', onOuterAbort, { once: true })
 
         let toolCallAttempts = 0
+        const subCallIdPrefix = subCallPrefix(exec)
         let maxSubCalls: number
         // The per-run scheduler uses the registry's staged interface and follows
         // the same concurrency rules as the native loop. It also follows the
@@ -557,7 +590,7 @@ export function createRunCodeTransport(
             throw error
           }
           const normalized = jsonNormalizeArgs(rawArgs)
-          const subCallId = brandString<ToolCallId>(`${String(exec.callId)}:ptc:${n}`)
+          const subCallId = brandString<ToolCallId>(`${subCallIdPrefix}${n}`)
           // The host tool that committed a workspace switch can still report its result.
           // Caller cancellation, a mode change, reset, or registry disposal can still stop it.
           const controller = new AbortController()
