@@ -1168,12 +1168,12 @@ describe('the sub-dispatch scheduler (native concurrency contract)', () => {
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
       execute: async () => 'probed',
     }))
-    runtime.behavior = async request => ({ logs: [], value: await request.bindings[0]!.functions.probe!({}) })
+    runtime.behavior = async request => printed(await request.bindings[0]!.functions.probe!({}) as JsonValue)
     const subCallIds = (session: Session): string[] => session.snapshotEvents()
       .filter(event => event.type === 'tool/ptc-dispatch-start')
       .map(event => (event.data as { subCallId: string }).subCallId)
 
-    const fresh = Session.create(SessionId('ptc-repeat'))
+    const fresh = Session.create(brandString<SessionId>('ptc-repeat'))
     expect((await runCode(ctx, 'program', { agent: { ctx, session: fresh } as Agent })).isError).toBe(false)
     expect((await runCode(ctx, 'program', { agent: { ctx, session: fresh } as Agent })).isError).toBe(false)
     const [first, second] = subCallIds(fresh)
