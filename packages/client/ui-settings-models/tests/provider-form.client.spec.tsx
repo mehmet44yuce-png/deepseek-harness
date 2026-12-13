@@ -279,7 +279,7 @@ function invalidFields(): (string | null)[] {
 /** The labels of the fields on the page, in document order, leaving out those inside a folded section. */
 function shownFields(): (string | null)[] {
   return [...document.querySelectorAll('input,select')]
-    .filter(el => el.closest('[hidden]') === null)
+    .filter(el => el.closest('[hidden]') === null && el.closest('[class*="catalogSync"]') === null)
     .map(el => el.getAttribute('aria-label'))
 }
 

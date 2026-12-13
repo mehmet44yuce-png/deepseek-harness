@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-registry-native'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import * as plugin from '../src/index.ts'
 import {
   assertAnswerIds,
@@ -108,6 +110,8 @@ async function setup(
 ): Promise<Context> {
   const ctx = new Context()
   context = ctx
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolExecutor)
@@ -183,7 +187,7 @@ interface CompiledSchema {
 describe('typesafe_decide schema', () => {
   it('registers the state and questions parameters with a three-branch question union', async () => {
     const ctx = await setup()
-    const schema = ctx.tools.schemas().find(candidate => candidate.name === 'typesafe_decide')
+    const schema = ctx.tools.getAll().map(tool => projectToolSchema(tool, true)).find(candidate => candidate.name === 'typesafe_decide')
     expect(schema).toBeDefined()
     const parameters = schema?.parameters as unknown as CompiledSchema
     expect(Object.keys(parameters.properties ?? {})).toEqual(['state', 'questions'])
@@ -240,7 +244,7 @@ describe('typesafe_decide schema', () => {
 
   it('writes the description from the model perspective', async () => {
     const ctx = await setup()
-    const description = ctx.tools.schemas().find(candidate => candidate.name === 'typesafe_decide')?.description ?? ''
+    const description = ctx.tools.getAll().map(tool => projectToolSchema(tool, true)).find(candidate => candidate.name === 'typesafe_decide')?.description ?? ''
     expect(description).toContain('TypeSafe System One model (Jev)')
     expect(description).toContain('Prefer this over guessing a classification')
     expect(description).toContain('low-confidence answer as uncertain')
