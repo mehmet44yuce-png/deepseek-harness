@@ -1169,11 +1169,11 @@ describe('the sub-dispatch scheduler (native concurrency contract)', () => {
       execute: async () => 'probed',
     }))
     runtime.behavior = async request => printed(await request.bindings[0]!.functions.probe!({}) as JsonValue)
-    const subCallIds = (session: Session): string[] => session.snapshotEvents()
+    const subCallIds = (session: SessionInterface): string[] => session.snapshotEvents()
       .filter(event => event.type === 'tool/ptc-dispatch-start')
       .map(event => (event.data as { subCallId: string }).subCallId)
 
-    const fresh = Session.create(brandString<SessionId>('ptc-repeat'))
+    const fresh: SessionInterface = await createUnpublishedSession(ctx, { id: brandString<SessionId>('ptc-repeat') })
     expect((await runCode(ctx, 'program', { agent: { ctx, session: fresh } as Agent })).isError).toBe(false)
     expect((await runCode(ctx, 'program', { agent: { ctx, session: fresh } as Agent })).isError).toBe(false)
     const [first, second] = subCallIds(fresh)
@@ -1181,7 +1181,7 @@ describe('the sub-dispatch scheduler (native concurrency contract)', () => {
     expect(second).toMatch(/^call-1:ptc:[0-9a-f]{8}\.1$/)
 
     // A restored Session's earlier programs ran in another lifecycle, so even its first run is tagged.
-    const restored = Session.create(fresh.id, fresh.snapshotEvents(), fresh.header)
+    const restored: SessionInterface = await createUnpublishedSession(ctx, { id: fresh.id, header: fresh.header, seed: fresh.snapshotEvents() })
     expect((await runCode(ctx, 'program', { agent: { ctx, session: restored } as Agent })).isError).toBe(false)
     expect(new Set(subCallIds(restored)).size).toBe(3)
   })
