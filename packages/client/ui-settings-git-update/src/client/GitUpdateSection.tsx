@@ -4,10 +4,10 @@
  * backup tags, and message; the section never derives status from the result.
  */
 
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import type { ReactNode } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   GitUpdateOutcome, GitUpdateResult, GitUpdateStatus, GitUpdateStep,
 } from '@deepseek-ai/dsh-host-git-update/types'
@@ -125,7 +125,8 @@ function ResultPanel({ result, t }: { readonly result: GitUpdateResult; readonly
 export function GitUpdateSection({ controller, useSnapshot, t }: GitUpdateSectionProps): ReactNode {
   const state = useSnapshot(current => current)
   useEffect(() => { void controller.refresh() }, [controller])
-  const run = (): void => { void controller.runUpdate() }
+  const run = useCallback((): void => { void controller.runUpdate() }, [controller])
+  const retry = useCallback((): void => { void controller.refresh() }, [controller])
   return (
     <div className={css.section} aria-busy={state.running}>
       <h2 className={css.title}>{t('title')}</h2>
@@ -135,7 +136,7 @@ export function GitUpdateSection({ controller, useSnapshot, t }: GitUpdateSectio
         <div className={css.failure}>
           <p role="alert">{t('loadFailed')}</p>
           {state.error === null ? null : <p className={css.detail}>{state.error}</p>}
-          <Button variant="outline" size="sm" onClick={() => { void controller.refresh() }}>
+          <Button variant="outline" size="sm" onClick={retry}>
             {t('retry')}
           </Button>
         </div>

@@ -13,7 +13,7 @@ import { en, zh, type GitUpdateLocaleKey } from './locales.ts'
 export type { GitUpdateSectionInjected, GitUpdateSectionProps } from './GitUpdateSection.tsx'
 export type { GitUpdateLocaleKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Upstream-update section copy. */
     'settings.gitUpdate': GitUpdateLocaleKey
