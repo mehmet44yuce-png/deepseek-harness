@@ -1,15 +1,20 @@
-import { useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useState } from 'react'
 import {
-  IconChevronDownOutline14, IconInspectOutline12, IconSkillOutline16, StateDot,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+  DisclosureRow, IconSkillOutlineRegular, InspectButton, TextShimmer,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { StartedToolCallViewProps, ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './SkillRow.module.css'
 
 /** Skill row lifecycle derived solely from the durable call slice. */
 type SkillRowState = 'running' | 'ok' | 'error' | 'stopped'
 
 type SkillRowProps = ToolCallViewProps & PropsLocale<'skill'>
+
+const SKILL_ICON = <IconSkillOutlineRegular size={14} />
+
+/* v8 ignore next -- Non-expandable rows never invoke DisclosureRow's required toggle callback. */
+const noop = (): void => undefined
 
 /** Compact, replay-stable view model for the dedicated row. */
 interface SkillRowModel {
@@ -27,22 +32,23 @@ function firstLine(text: string): string {
 
 /** Skill names are the only call argument the compact row presents. */
 function skillName(argsRaw: string, callId: string): string {
+  let parsed: unknown
   try {
-    const parsed = JSON.parse(argsRaw) as unknown
-    if (typeof parsed === 'object' && parsed !== null) {
-      const name = (parsed as Record<string, unknown>).name
-      if (typeof name === 'string' && name !== '') return firstLine(name)
-    }
-  } catch {
+    parsed = JSON.parse(argsRaw)
+  } catch (_truncatedArgs) {
     // Streaming can expose a truncated JSON prefix; its first line is still
     // more useful than replacing the call with an unrelated catalog lookup.
+  }
+  if (typeof parsed === 'object' && parsed !== null) {
+    const name = (parsed as Record<string, unknown>).name
+    if (typeof name === 'string' && name !== '') return firstLine(name)
   }
   return argsRaw === '' ? callId : firstLine(argsRaw)
 }
 
 /** Flatten durable result blocks under the generic Tool-row text contract.
  *  Keep aligned with ui-tool's models/tool-call-model.ts `resultText`. */
-function resultText(block: ToolCallViewProps['block']): string | null {
+function resultText(block: StartedToolCallViewProps['block']): string | null {
   if (!('kind' in block)) return null
   const parts: string[] = []
   for (const item of block.content) {
@@ -55,7 +61,7 @@ function resultText(block: ToolCallViewProps['block']): string | null {
 }
 
 /** Derive display state without consulting the live skill catalog. */
-function skillRowModel(block: ToolCallViewProps['block']): SkillRowModel {
+function skillRowModel(block: StartedToolCallViewProps['block']): SkillRowModel {
   const settled = 'kind' in block
   const argsRaw = (settled ? block.call?.argsRaw : block.argsRaw) ?? ''
   const state: SkillRowState = !settled
@@ -72,34 +78,11 @@ function skillRowModel(block: ToolCallViewProps['block']): SkillRowModel {
   }
 }
 
-/** State substitution for the collapsed leading slot. */
-function leadingFor(state: SkillRowState): ReactNode {
-  switch (state) {
-    case 'error': return <StateDot state="error" />
-    case 'stopped': return <StateDot state="warning" />
-    default: return <IconSkillOutline16 size={14} />
-  }
-}
-
-/** Leading disclosure slot: state icon at rest, chevron on hover or while open. */
-function disclosureLeading(state: SkillRowState, open: boolean, expandable: boolean): ReactNode {
-  if (open) return <IconChevronDownOutline14 className={css.chevron} />
-  const icon = leadingFor(state)
-  if (!expandable) return icon
-  return (
-    <>
-      <span className={css.iconIdle}>{icon}</span>
-      <IconChevronDownOutline14 className={`${css.chevron} ${css.chevronHover}`} />
-    </>
-  )
-}
-
-/** Visually hidden state copy for the colour-only lifecycle cues. */
+/** Visually hidden state copy for the color-only running sweep and error tone. */
 function stateStatus(state: SkillRowState, t: SkillRowProps['t']): string | null {
   switch (state) {
     case 'running': return t('row.running')
     case 'error': return t('row.failed')
-    case 'stopped': return t('row.stopped')
     default: return null
   }
 }
@@ -109,58 +92,56 @@ function stateStatus(state: SkillRowState, t: SkillRowProps['t']): string | null
  * @param props - keyed toolview payload plus the skill locale seat.
  * @returns the dedicated skill row.
  */
-export function SkillRow({ block, inspect, t }: SkillRowProps) {
+export function SkillRow(props: SkillRowProps) {
+  if (props.phase === 'preparing') return <div className={css.card} data-tool="skill" data-state="preparing">
+    <span className={css.visuallyHidden}>{props.t('row.preparing')}</span>
+    <DisclosureRow icon={SKILL_ICON} title={props.t('row.title')} open={false} expandable={false} onToggle={noop} running />
+  </div>
+  return <StartedSkillRow {...props} />
+}
+
+function StartedSkillRow({ block, inspect, t }: Exclude<SkillRowProps, { phase: 'preparing' }>) {
   const model = skillRowModel(block)
   const [expanded, setExpanded] = useState(false)
+  const toggleExpanded = useCallback(() => { setExpanded(value => !value) }, [])
   const expandable = model.output !== null
   const open = expanded && expandable
   const status = stateStatus(model.state, t)
-  const summary = model.errorSummary ?? model.name
-  const toggleExpand = (): void => {
-    setExpanded(value => !value)
-  }
-  const toggleFromKeyboard = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (!expandable || (event.key !== 'Enter' && event.key !== ' ')) return
-    event.preventDefault()
-    toggleExpand()
-  }
-  const disclosureProps = expandable ? {
-    role: 'button' as const,
-    tabIndex: 0,
-    'aria-expanded': open,
-    onClick: toggleExpand,
-    onKeyDown: toggleFromKeyboard,
-  } : {}
-  const leading = disclosureLeading(model.state, open, expandable)
+  const summary = model.state === 'stopped' ? t('row.stopped') : model.errorSummary ?? model.name
   return (
-    <div className={css.card} data-tool="skill" data-state={model.state}>
-      <div
-        className={css.row}
-        data-expandable={expandable || undefined}
-        {...disclosureProps}
+    <div className={css.card} data-inspect-scope data-tool="skill" data-state={model.state}>
+      {status !== null ? <span className={css.visuallyHidden}>{status}</span> : null}
+      <DisclosureRow
+        icon={SKILL_ICON}
+        title={t('row.title')}
+        running={model.state === 'running'}
+        open={open}
+        expandable={expandable}
+        expandOnRowClick
+        keepContentWhenOpen
+        onToggle={toggleExpanded}
+        collapsedContent={(
+          <>
+            <span className={css.separator} data-shimmer-decoration aria-hidden />
+            <span className={`${css.summary}${
+              model.state === 'error' ? ` ${css.errorSummary}`
+                : model.state === 'stopped' ? ` ${css.stoppedSummary}` : ''
+            }`}>
+              <TextShimmer>{summary}</TextShimmer>
+            </span>
+          </>
+        )}
       >
-        <span className={css.leading}>{leading}</span>
-        {status !== null ? <span className={css.visuallyHidden}>{status}</span> : null}
-        <span className={css.title}>{t('row.title')}</span>
-        <span className={css.separator} aria-hidden />
-        <span className={model.errorSummary === null ? css.summary : `${css.summary} ${css.errorSummary}`}>
-          {summary}
-        </span>
-      </div>
-      {open ? (
         <div className={css.bodyWrap}>
           <section className={css.instructionsCard} aria-label={t('row.instructions')}>
             <div className={css.instructionsHeader}>{t('row.instructions')}</div>
             <pre className={css.instructions} data-error={model.state === 'error' || undefined}>{model.output}</pre>
           </section>
           {inspect !== undefined ? (
-            <button type="button" className={css.inspectButton} onClick={inspect}>
-              <IconInspectOutline12 />
-              {t('row.inspect')}
-            </button>
+            <InspectButton label={t('row.inspect')} onClick={inspect} />
           ) : null}
         </div>
-      ) : null}
+      </DisclosureRow>
     </div>
   )
 }

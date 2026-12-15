@@ -1,7 +1,6 @@
 /** Document renderer slot: the owner supplies shared file state, renderers own their presentation. */
-import type { PropsRuntime, SlotHookFactory } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime, SlotHookFactory } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
-import type { RefCallback } from 'react'
 
 /** One loaded text window, retaining source line positions. */
 export interface DocumentTextPage {
@@ -23,23 +22,41 @@ export type DocumentContent =
     readonly revision: number
     /** Report the displayed source version; stale revisions cannot update the owner. @param version - loaded source version. */
     readonly loaded: (version: string) => void
+    /** End a failed load; a later file change can start another revision. */
+    readonly failed: () => void
     /** Cancel the current load and start a new revision. */
     readonly reload: () => void
   }
 
 /** Content and viewing inputs shared by document bodies and nested PDF presentation. */
 export interface DocumentBodyOwner {
+  /** Observe a file read by this renderer. @param address - complete file resource address. */
+  readonly addResource: (address: string) => void
+  /** Replace this renderer's dependencies. @param addresses - complete file resource addresses. */
+  readonly setResources: (addresses: readonly string[]) => void
   /** Original file address, also readable through the standard useResource hook. */
   readonly resourceAddress: string
   /** Ordinary file content or a renderer-owned loading request; text accumulates until eof. */
   readonly content: DocumentContent
   /** The document toolbar's current wrapping preference. */
   readonly wrap: boolean
-  /** Report a renderer-owned scrollport; passing `null` restores the shared body as the owner. */
-  readonly scrollportRef: RefCallback<HTMLElement>
+  /**
+   * Report a renderer-owned scrollport; passing `null` restores the shared body.
+   * @param scrollport - scrolling element, or null on unmount.
+   * @param navigation - optional renderer-owned line reveal and scroll restoration; absent uses DOM rows and writes scrollTop directly.
+   */
+  readonly scrollportRef: (scrollport: HTMLElement | null, navigation?: DocumentScrollNavigation) => void
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+/** Navigation a virtualized renderer performs itself because the owner cannot see its unmounted rows. */
+export interface DocumentScrollNavigation {
+  /** Reveal and highlight a 1-based loaded line. */
+  readonly revealLine: (line: number) => void
+  /** Restore a vertical offset in pixels after the renderer measures its layout. */
+  readonly restoreScroll: (top: number) => void
+}
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /** Document body selected by a registered implementation id. */
     'sidebar.right.tab.document': {
@@ -52,6 +69,38 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
           tabInfo: SlotHookFactory<'sidebar.right.tab.document', UseSidebarRightTabInfo>
         }
       }
+    }
+    /**
+     * Header toolbar contributions acting on the previewed file, rendered
+     * after the preview's own controls once the file's Host path is known.
+     */
+    'sidebar.right.tab.document.actions': {
+      kind: 'list'
+      scope: 'session'
+      owner: {
+        /** Absolute path in the file's execution environment; native actions must verify a Host mapping. */
+        readonly absolutePath: string
+      }
+    }
+    /**
+     * Empty-state contributions for a file this preview cannot render,
+     * offered where Retry would stand once the file's Host path is known.
+     */
+    'sidebar.right.tab.document.unpreviewable': {
+      kind: 'list'
+      scope: 'session'
+      owner: {
+        /** Absolute path in the file's execution environment; native actions must verify a Host mapping. */
+        readonly absolutePath: string
+      }
+    }
+    /** Renderer-specific controls before the document toolbar's reload button. */
+    'sidebar.right.tab.document.action': {
+      kind: 'keyed'
+      scope: 'session'
+      owner: { readonly content: DocumentContent }
+      hookContext: UseSidebarRightTabInfo
+      inject: { hooks: { tabInfo: SlotHookFactory<'sidebar.right.tab.document', UseSidebarRightTabInfo> } }
     }
   }
 }

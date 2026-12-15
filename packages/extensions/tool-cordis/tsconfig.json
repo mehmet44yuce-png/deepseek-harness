@@ -28,6 +28,9 @@
     },
     {
       "path": "../cordis-host-runner"
+    },
+    {
+      "path": "../../util/values"
     }
   ]
 }

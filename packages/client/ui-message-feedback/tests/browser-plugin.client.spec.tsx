@@ -70,6 +70,11 @@ async function bench(options: { recordResult?: unknown; recordCarrier?: unknown 
   new RemoteService(ctx)
   ctx.provide('remote.messageFeedback', messageFeedback)
   ctx.provide('remote.sessionFeedback', sessionFeedback)
+  // Retained client scope stand-in: settles immediately and hands over the mocked binding.
+  ctx.provide('sessions', {
+    using: async (_target: unknown, _options: unknown, operation: (reference: unknown) => Promise<unknown>) =>
+      await operation({ binding: { ctx: { remote: { messageFeedback } } } }),
+  })
   await ctx.plugin(SlotRegistry).await()
   ctx.slots.register({
     name: 'root',
@@ -164,6 +169,20 @@ describe('ui-message-feedback browser plugin', () => {
     expect(b.dialogEntry()!.inject!(sid('s2')).hooks.dialog.getSnapshot()).toMatchObject({ target: null, toast: 0 })
   })
 
+  it('opens the shared Session dialog through feedbackUi without recording anything', async () => {
+    const b = await bench()
+    await b.fiber.await()
+    const dialog = b.dialogEntry()!.inject!(sid('s1'))
+    b.ctx.feedbackUi.openSession(sid('s1'))
+    expect(dialog.hooks.dialog.getSnapshot().target).toEqual({ kind: 'session' })
+    expect(b.dialogEntry()!.inject!(sid('s2')).hooks.dialog.getSnapshot().target).toBeNull()
+    expect(b.calls).toEqual([])
+    dialog.dismiss()
+    expect(b.calls).toEqual([])
+    await b.fiber.dispose()
+    expect(b.ctx.get('feedbackUi')).toBeUndefined()
+  })
+
   it('records a Session remark through the sessionFeedback Remote and a message judgment through put', async () => {
     const b = await bench()
     await b.fiber.await()
@@ -246,8 +265,7 @@ describe('ui-message-feedback browser plugin', () => {
     await one.ensure()
     await two.ensure()
     expect(b.calls.filter(call => call.method === 'list').map(call => call.request)).toEqual([
-      { sessionId: 's1' },
-      { sessionId: 's2' },
+      { sessionId: 's1' }, { sessionId: 's2' },
     ])
   })
 

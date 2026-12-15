@@ -1,2 +1,10 @@
-- list "Background jobs":
-  - listitem: bash sleep 45 running {{duration}}
+- region "Background jobs":
+  - heading "Background jobs" [level=2]:
+    - button "Background jobs" [expanded]
+  - text: 1 total
+  - list:
+    - listitem:
+      - button "running for _ in $(seq 1 3000); do [ -e .background-job-list.release ] && break; sleep 0.2; done {{duration}}":
+        - img "running"
+        - text: for _ in $(seq 1 3000); do [ -e .background-job-list.release ] && break; sleep 0.2; done {{duration}}
+      - button "Stop for _ in $(seq 1 3000); do [ -e .background-job-list.release ] && break; sleep 0.2; done"

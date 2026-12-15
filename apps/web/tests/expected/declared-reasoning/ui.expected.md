@@ -1,7 +1,4 @@
 - menu "模型与推理等级":
-  - menuitemradio "Default" [checked]:
-    - text: Default
-    - img
-  - menuitemradio "Off"
+  - menuitemradio "Off" [checked]
   - menuitemradio "High"
   - menuitemradio "Max"

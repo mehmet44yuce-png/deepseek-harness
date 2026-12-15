@@ -43,14 +43,14 @@ describe('next package benchmark graph', () => {
       name: '@f/probe',
       version: '1.0.0',
       peerDependencies: {
-        '@deepseek-ai/cordis': 'workspace:^',
-        '@f/runtime': 'workspace:^',
-        '@f/types': 'workspace:^',
+        '@deepseek-ai/cordis': 'workspace:~',
+        '@f/runtime': 'workspace:~',
+        '@f/types': 'workspace:~',
       },
       devDependencies: {
-        '@deepseek-ai/cordis': 'workspace:^',
-        '@f/runtime': 'workspace:^',
-        '@f/types': 'workspace:^',
+        '@deepseek-ai/cordis': 'workspace:~',
+        '@f/runtime': 'workspace:~',
+        '@f/types': 'workspace:~',
       },
     }
     const facts: PackageDependencyFacts = {
@@ -63,6 +63,7 @@ describe('next package benchmark graph', () => {
         ['@f/types', ['packages/g/probe/src/types.ts']],
       ]),
       hostRuntimeSourceUses: new Map([['@f/runtime', ['packages/g/probe/src/index.ts']]]),
+      bundledHostImports: new Set(),
       hostRuntimeExportUses: [{
         packageName: '@f/runtime',
         specifier: '@f/runtime',
@@ -75,6 +76,7 @@ describe('next package benchmark graph', () => {
       peerRequiredHostDependencies: new Set(),
       configurationOnlyDevDependencies: new Set(),
       clientInject: new Set(),
+      bundlePlugins: new Set(),
     }
     const index = new Map<string, Map<string, MutableRegistryManifest>>([
       ['@f/probe', new Map([['1.0.0', structuredClone(manifest) as MutableRegistryManifest]])],
@@ -87,8 +89,8 @@ describe('next package benchmark graph', () => {
     ]))
 
     expect(index.get('@f/probe')?.get('1.0.0')).toMatchObject({
-      dependencies: { '@f/runtime': '^2.0.0' },
-      peerDependencies: { '@deepseek-ai/cordis': '^4.0.1' },
+      dependencies: { '@f/runtime': '~2.0.0' },
+      peerDependencies: { '@deepseek-ai/cordis': '~4.0.1' },
     })
     expect(index.get('@f/probe')?.get('1.0.0')?.dependencies).not.toHaveProperty('@f/types')
   })

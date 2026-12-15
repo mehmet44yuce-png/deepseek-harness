@@ -1,5 +1,6 @@
-- tree "Subagent sessions":
-  - treeitem "example editor continuable · not running 0 tok · {{duration}}" [level=1]:
-    - text: example editor continuable · not running 0 tok {{duration}}
-    - button "Open example editor in sidebar":
-      - img
+- list:
+  - listitem:
+    - button "completed · continuable example editor {{age}}":
+      - img "completed · continuable"
+      - text: example editor {{age}}
+    - button "Open example editor in sidebar"

@@ -9,8 +9,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Button, IconCheckOutline16, IconWarningOutline16, Modal, Toast,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+  Button, IconWarningOutlineRegular, Modal, Toast,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FeedbackCategory } from '@deepseek-ai/dsh-command-feedback/types'
 import type { FeedbackDialogProps } from './slots.ts'
 import css from './FeedbackDialog.module.css'
@@ -60,6 +60,7 @@ export function FeedbackDialog({
   const failureCode = state.failure
   const failure = failureCode === null ? null : t(FAILURE_COPY[failureCode] ?? 'error.generic')
   const onFailureDone = useCallback(() => { dismissFailure() }, [dismissFailure])
+  const onSubmit = useCallback((): void => { void submit() }, [submit])
 
   return (
     <>
@@ -68,7 +69,7 @@ export function FeedbackDialog({
         <Toast
           key={toast}
           text={t('toast.recorded')}
-          icon={<span className={css.toastIcon}><IconCheckOutline16 size={12} /></span>}
+          tone="success"
           anchor={card}
           onDone={onToastDone}
         />
@@ -77,7 +78,7 @@ export function FeedbackDialog({
         <Toast
           key={`failure-${failureCode}`}
           text={failure}
-          icon={<IconWarningOutline16 />}
+          icon={<IconWarningOutlineRegular />}
           anchor={card}
           holdMs={6000}
           onDone={onFailureDone}
@@ -94,7 +95,7 @@ export function FeedbackDialog({
             variant="primary"
             className={css.submit}
             disabled={state.submitting}
-            onClick={() => { void submit() }}
+            onClick={onSubmit}
           >
             {state.submitting ? t('submitting') : t('submit')}
           </Button>

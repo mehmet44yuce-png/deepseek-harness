@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import type { ConfinedArgv, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
+import { PersistedSessionDataService } from '@deepseek-ai/dsh-session-data-persisted'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import type { SubprocessHandle, SubprocessOutcome, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
@@ -44,6 +45,7 @@ async function setup() {
     try { await ctx.fiber.dispose() }
     finally { vi.restoreAllMocks(); vi.useRealTimers() }
   })
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SandboxPolicyService, { mode: 'read-only', workspaceRoot: process.cwd() })
   await ctx.plugin(ControlledSandbox)
@@ -58,21 +60,24 @@ async function setup() {
   })
   const start = (timeoutMs = 10, signal?: AbortSignal) => {
     const observed: { done: boolean; result?: ShellRunResult; error?: unknown } = { done: false }
-    const promise = ctx.shell.run(ctx.shell.resolve({ command: 'fixture command', timeoutMs, signal }))
+    const execution = ctx.shell.execute(ctx.shell.resolve({ command: 'fixture command', timeoutMs, signal }))
+    const promise = execution.then(process => process.result())
     runs.push(promise)
     void promise.then(
       (result) => { observed.done = true; observed.result = result },
       (error: unknown) => { observed.done = true; observed.error = error },
     )
-    return { promise, observed }
+    return { promise, observed, execution }
   }
   return { ctx, prepared, entered, spawned, completion, wrap, confine, spawn, terminate, start }
 }
 
 describe('pwsh preparation deadline', () => {
-  it.each(['success', 'rejection'] as const)('times out unresolved preparation and prevents late %s from spawning', async (late) => {
+  it.each([
+    { late: 'success' }, { late: 'rejection' },
+  ] as const)('times out preparation and prevents late $late from spawning', async ({ late }) => {
     const test = await setup()
-    const run = test.start()
+    const run = test.start(10)
     const signal = await test.entered.promise
     await vi.advanceTimersByTimeAsync(10)
     expect(run.observed.done).toBe(true)

@@ -1,14 +1,14 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { describe, expect, it } from 'vitest'
-import desktopRuntimeLock from '../apps/desktop/scripts/primary-runtime-lock.json' with { type: 'json' }
+import primaryRuntimeLock from './primary-runtime/lock.json' with { type: 'json' }
 import {
   CLAUDE_AGENT_SDK_PACKAGE,
   assertRuntimeLicenses,
   claudeDistributionFromManifest,
   collectPythonDependencies,
-  collectDesktopPythonDependencies,
+  collectBundledPythonDependencies,
   isOwnerAuthorizedRuntime,
   isPermissive,
   type Manifest,
@@ -17,6 +17,7 @@ import {
   parseVendoredRows,
   render,
   tierExternalDeps,
+  VENDORED_TREES,
   virtualManifest,
 } from './gen-third-party-notices.ts'
 
@@ -33,9 +34,16 @@ describe('THIRD_PARTY_NOTICES.md', () => {
   }, async () => {
     const generated = await render()
     expect(generated).toContain('It depends on the third-party software listed below.')
-    expect(generated).toContain(`| [\`numpy\`](https://github.com/numpy/numpy) | ${desktopRuntimeLock.pythonPackages.numpy} | BSD-3-Clause |`)
+    expect(generated).toContain('| [`cross-spawn`](https://github.com/moxystudio/node-cross-spawn) | MIT |')
+    expect(generated).not.toContain('https://github.com/git@')
+    expect(generated).toContain(`| [\`numpy\`](https://github.com/numpy/numpy) | ${primaryRuntimeLock.pythonPackages.numpy} | BSD-3-Clause |`)
     expect(generated).toContain('## LibreOffice conversion kit')
     expect(generated).toContain('Recipients must have access to those corresponding sources and notices.')
+    expect(generated.split('## Development-only npm dependencies')[0]).toContain('| [`chrome-devtools-frontend`]')
+    expect(generated.split('## Development-only npm dependencies')[0]).toContain('| [`@botiverse/oar`]')
+    expect(generated).toContain('third-party license and notice files supplied by the npm source')
+    // The root manifest links the `tsc-compat` command from `scripts/`; a repository directory is not third-party.
+    expect(generated).not.toContain('tsc-compat')
     expect(readFileSync(resolve(root, 'THIRD_PARTY_NOTICES.md'), 'utf8'), 'stale notices — run `pnpm run gen-third-party-notices`').toBe(generated)
   })
 })
@@ -51,11 +59,49 @@ function workspace(entries: Record<string, Manifest>): { manifests: Map<string, 
 }
 
 describe('tierExternalDeps', () => {
+  it('discloses host-bundled OAR as runtime code and applies runtime license checks', () => {
+    const { manifests, names } = workspace({
+      'packages/experimental/subagent-oar/package.json': {
+        name: '@deepseek-ai/dsh-experimental-subagent-oar',
+        devDependencies: { '@botiverse/oar': '0.67.0', 'host-build-tool': '^1' },
+      },
+    })
+    const tiers = tierExternalDeps(manifests, names)
+    expect(tiers.get('@botiverse/oar')).toBe(true)
+    expect(tiers.get('host-build-tool')).toBe(false)
+    const dependencies = [{ name: '@botiverse/oar', license: 'GPL-3.0-only' }]
+      .filter(dependency => tiers.get(dependency.name))
+    expect(() => { assertRuntimeLicenses(dependencies) }).toThrow('@botiverse/oar (GPL-3.0-only)')
+    expect(() => { assertRuntimeLicenses([{ name: '@botiverse/oar', license: 'Apache-2.0' }]) }).not.toThrow()
+  })
+
+  it('keeps unrelated OAR development declarations out of runtime disclosure', () => {
+    const { manifests, names } = workspace({
+      'packages/experimental/unrelated/package.json': {
+        name: '@deepseek-ai/dsh-experimental-unrelated',
+        devDependencies: { '@botiverse/oar': '0.67.0' },
+      },
+    })
+    expect(tierExternalDeps(manifests, names).get('@botiverse/oar')).toBe(false)
+  })
+
+  it('rejects an OAR embedding owner that omits its required dependency declaration', () => {
+    const { manifests, names } = workspace({
+      'packages/experimental/subagent-oar/package.json': {
+        name: '@deepseek-ai/dsh-experimental-subagent-oar',
+        devDependencies: { 'host-build-tool': '^1' },
+      },
+    })
+    expect(() => tierExternalDeps(manifests, names))
+      .toThrow('@deepseek-ai/dsh-experimental-subagent-oar embeds @botiverse/oar but does not declare it')
+  })
+
   it('limits the LibreOffice exception to its reviewed package identity and MPL terms', () => {
     for (const name of [
       '@deepseek-ai/libreoffice-kit', '@deepseek-ai/libreoffice-kit-wasm',
       '@deepseek-ai/libreoffice-kit-darwin-arm64', '@deepseek-ai/libreoffice-kit-darwin-x64',
       '@deepseek-ai/libreoffice-kit-win32-arm64', '@deepseek-ai/libreoffice-kit-win32-x64',
+      '@deepseek-ai/libreoffice-kit-linux-arm64-glibc', '@deepseek-ai/libreoffice-kit-linux-x64-glibc',
     ]) {
       expect(() => { assertRuntimeLicenses([{ name, license: 'MPL-2.0' }]) }).not.toThrow()
       expect(() => { assertRuntimeLicenses([{ name, license: 'GPL-3.0-only' }]) }).toThrow(name)
@@ -138,6 +184,19 @@ describe('tierExternalDeps', () => {
     expect(tierExternalDeps(manifests, names).get('shared')).toBe(true)
     expect(tierExternalDeps(manifests, names).has('@deepseek-ai/dsh-cli')).toBe(false)
   })
+
+  it('excludes a repository directory that a manifest links as a dependency', () => {
+    const { manifests, names } = workspace({
+      'package.json': { devDependencies: { 'tsc-compat': 'link:./scripts/tsc-compat', 'lint-tool': '^1' } },
+      'packages/mcp/mcp-client/package.json': { name: '@deepseek-ai/dsh-mcp-client', dependencies: { 'local-helper': 'link:../../../scripts/local-helper', 'link-named-lib': '^1' } },
+    })
+
+    expect(tierExternalDeps(manifests, names)).toEqual(new Map([
+      ['tsx', true],
+      ['lint-tool', false],
+      ['link-named-lib', true],
+    ]))
+  })
 })
 
 describe('virtualManifest', () => {
@@ -219,19 +278,33 @@ describe('parseVendoredRows', () => {
       upstream: 'https://github.com/cordiverse/cordis',
     })
     // The upstream column carries a trailing package path for some rows; it is not part of the URL.
-    expect(rows.every(row => /^https:\/\/\S+$/.test(row.upstream))).toBe(true)
+    expect(rows.every(row => row.upstream === undefined || /^https:\/\/\S+$/.test(row.upstream))).toBe(true)
+  })
+
+  it('reads an authored row out of the IM tree manifest table', () => {
+    const rows = parseVendoredRows(readFileSync(resolve(root, 'vendor/im/README.md'), 'utf8'))
+
+    // A package written in this repository states no upstream project.
+    expect(rows).toContainEqual({ npmName: '@deepseek-ai/cordis-plugin-im-adapter-telegram' })
+  })
+
+  it('reads a row for a package authored in this repository', () => {
+    expect(parseVendoredRows('| `x/` | `@deepseek-ai/x` | — | 1.0.0 | none: written here | — |\n')).toEqual([
+      { npmName: '@deepseek-ai/x' },
+    ])
   })
 
   it('yields nothing when the table columns change, so the generator fails loud', () => {
     expect(parseVendoredRows('| `cordis/` | `@deepseek-ai/cordis` | cordis | 4.0.0 | https://example.com | `abc123` |\n')).toEqual([])
   })
 
-  it('covers every vendored directory, so no package can drop out of the notices', () => {
-    const parsed = new Set(parseVendoredRows(readFileSync(resolve(root, 'vendor/README.md'), 'utf8')).map(row => row.npmName))
-    const onDisk = readdirSync(resolve(root, 'vendor'), { withFileTypes: true })
-      .filter(entry => entry.isDirectory())
-      .map(entry => (JSON.parse(readFileSync(resolve(root, 'vendor', entry.name, 'package.json'), 'utf8')) as Manifest).name)
+  it.each(VENDORED_TREES)('covers every directory of $directory, so no package can drop out of the notices', ({ directory, readme }) => {
+    const parsed = new Set(parseVendoredRows(readFileSync(resolve(root, readme), 'utf8')).map(row => row.npmName))
+    const onDisk = readdirSync(resolve(root, directory), { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && existsSync(resolve(root, directory, entry.name, 'package.json')))
+      .map(entry => (JSON.parse(readFileSync(resolve(root, directory, entry.name, 'package.json'), 'utf8')) as Manifest).name)
 
+    expect(onDisk.length).toBeGreaterThan(0)
     expect([...onDisk].sort()).toEqual([...parsed].sort())
   })
 })
@@ -323,22 +396,22 @@ describe('collectPythonDependencies', () => {
   })
 })
 
-describe('collectDesktopPythonDependencies', () => {
-  it('discloses the committed Desktop closure with its exact locked versions', () => {
-    const dependencies = collectDesktopPythonDependencies(desktopRuntimeLock.pythonPackages)
-    expect(dependencies).toHaveLength(Object.keys(desktopRuntimeLock.pythonPackages).length)
+describe('collectBundledPythonDependencies', () => {
+  it('discloses the committed bundled Python closure with its exact locked versions', () => {
+    const dependencies = collectBundledPythonDependencies(primaryRuntimeLock.pythonPackages)
+    expect(dependencies).toHaveLength(Object.keys(primaryRuntimeLock.pythonPackages).length)
     expect(dependencies).toContainEqual({
-      name: 'pillow', version: desktopRuntimeLock.pythonPackages.Pillow,
+      name: 'pillow', version: primaryRuntimeLock.pythonPackages.Pillow,
       license: 'MIT-CMU', repo: 'https://github.com/python-pillow/Pillow',
     })
     expect(dependencies).toContainEqual({
-      name: 'typing-extensions', version: desktopRuntimeLock.pythonPackages.typing_extensions,
+      name: 'typing-extensions', version: primaryRuntimeLock.pythonPackages.typing_extensions,
       license: 'PSF-2.0', repo: 'https://github.com/python/typing_extensions',
     })
   })
 
   it('normalizes names while preserving pinned version strings', () => {
-    expect(collectDesktopPythonDependencies({ 'typing_extensions': '4.16.0', 'Pillow': '12.3.0' }))
+    expect(collectBundledPythonDependencies({ 'typing_extensions': '4.16.0', 'Pillow': '12.3.0' }))
       .toEqual([
         { name: 'pillow', version: '12.3.0', license: 'MIT-CMU', repo: 'https://github.com/python-pillow/Pillow' },
         { name: 'typing-extensions', version: '4.16.0', license: 'PSF-2.0', repo: 'https://github.com/python/typing_extensions' },
@@ -346,18 +419,18 @@ describe('collectDesktopPythonDependencies', () => {
   })
 
   it('rejects duplicate normalized distribution names with the same locked version', () => {
-    expect(() => collectDesktopPythonDependencies({ typing_extensions: '4.16.0', 'typing.extensions': '4.16.0' }))
+    expect(() => collectBundledPythonDependencies({ typing_extensions: '4.16.0', 'typing.extensions': '4.16.0' }))
       .toThrow('duplicate normalized names')
   })
 
   it('rejects missing distribution metadata and conflicting normalized versions', () => {
-    expect(() => collectDesktopPythonDependencies({ missing: '1.0' })).toThrow('missing from PYTHON_METADATA')
-    expect(() => collectDesktopPythonDependencies({ Pillow: '12.3.0', pillow: '12.4.0' })).toThrow('conflicting locked versions')
+    expect(() => collectBundledPythonDependencies({ missing: '1.0' })).toThrow('missing from PYTHON_METADATA')
+    expect(() => collectBundledPythonDependencies({ Pillow: '12.3.0', pillow: '12.4.0' })).toThrow('conflicting locked versions')
   })
 
   it('applies the runtime license check to bundled Python distributions', () => {
-    expect(() => { assertRuntimeLicenses(collectDesktopPythonDependencies(desktopRuntimeLock.pythonPackages)) }).not.toThrow()
-    const dependencies = collectDesktopPythonDependencies({ 'copyleft-wheel': '1.0' }, {
+    expect(() => { assertRuntimeLicenses(collectBundledPythonDependencies(primaryRuntimeLock.pythonPackages)) }).not.toThrow()
+    const dependencies = collectBundledPythonDependencies({ 'copyleft-wheel': '1.0' }, {
       'copyleft-wheel': { license: 'GPL-3.0-only', repo: 'https://example.com/project' },
     })
     expect(() => { assertRuntimeLicenses(dependencies) }).toThrow('copyleft-wheel (GPL-3.0-only)')

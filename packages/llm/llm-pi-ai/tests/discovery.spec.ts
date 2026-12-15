@@ -7,6 +7,7 @@ import LlmRuntime, { userAgent } from '@deepseek-ai/dsh-llm'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { discoverModels } from '../src/discovery.ts'
+import { catalogProvider } from '../src/catalog.ts'
 
 const servers: Server[] = []
 /** Credential variables a test set, cleared so the next one starts unset. */
@@ -99,6 +100,40 @@ describe('catalog-route model discovery', () => {
   it('needs no endpoint for a route the catalog describes', async () => {
     const ctx = await harness()
     await expect(ctx.llm.discoverModels('llm-pi-ai', { provider: 'deepseek' })).resolves.not.toHaveLength(0)
+  })
+
+  it('forceLive interrogates a catalog route over the wire instead of the registry', async () => {
+    const server = await listingServer({
+      body: JSON.stringify({ data: [{ id: 'from-the-endpoint' }] }),
+    })
+    const ctx = await harness()
+
+    const models = await ctx.llm.discoverModels('llm-pi-ai', {
+      provider: 'deepseek',
+      baseURL: server.url,
+      forceLive: true,
+    })
+
+    expect(models.map(model => model.id)).toEqual(['from-the-endpoint'])
+    expect(server.paths).toEqual(['/models'])
+  })
+
+  it("forceLive with no baseURL reaches the catalog provider's own base URL", async () => {
+    const ctx = await harness()
+    const requested: string[] = []
+    vi.stubGlobal('fetch', (url: unknown) => {
+      requested.push(String(url))
+      return Promise.resolve(new Response(JSON.stringify({ data: [{ id: 'live' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }))
+    })
+
+    const models = await ctx.llm.discoverModels('llm-pi-ai', { provider: 'nvidia', forceLive: true })
+
+    expect(models.map(model => model.id)).toEqual(['live'])
+    const fallback = catalogProvider('nvidia')?.baseUrl
+    expect(requested).toEqual([`${fallback ?? ''}/models`])
   })
 
   it('says where a route the catalog does not describe must get its models', async () => {
@@ -218,6 +253,52 @@ describe('draft-provider model discovery', () => {
       .toEqual(['2023-06-01', '2023-06-01', '2023-06-01'])
     expect(server.headers.map(headers => headers.authorization)).toEqual([undefined, undefined, undefined])
     expect(server.headers.map(headers => headers['user-agent'])).toEqual([userAgent(), userAgent(), userAgent()])
+  })
+
+  it('uses the Gemini model-listing path, header, and fields', async () => {
+    const server = await listingServer({
+      body: JSON.stringify({
+        models: [
+          {
+            name: 'models/gemini-pro',
+            displayName: 'Gemini Pro',
+            inputTokenLimit: 1_048_576,
+            outputTokenLimit: 65_536,
+            supportedGenerationMethods: ['generateContent', 'countTokens'],
+          },
+          { name: 'models/text-embedding', supportedGenerationMethods: ['embedContent'] },
+          { name: 'gateway-alias' },
+          { name: 'models/' },
+          { displayName: 'nameless' },
+        ],
+        nextPageToken: 'ignored',
+      }),
+    })
+    const ctx = await harness()
+
+    const models = await ctx.llm.discoverModels('llm-pi-ai', {
+      baseURL: `${server.url}/v1beta/`,
+      api: 'google-generative-ai',
+      apiKey: 'gemini-key',
+    })
+
+    expect(models).toEqual([
+      { id: 'gemini-pro', name: 'Gemini Pro', contextWindow: 1_048_576, maxTokens: 65_536 },
+      { id: 'gateway-alias', name: 'gateway-alias' },
+    ])
+    expect(server.paths).toEqual(['/v1beta/models?pageSize=1000'])
+    expect(server.headers[0]?.['x-goog-api-key']).toBe('gemini-key')
+    expect(server.headers[0]?.authorization).toBeUndefined()
+  })
+
+  it('leaves a Gemini probe with no key unauthenticated, and rejects a reply with no models array', async () => {
+    const server = await listingServer({ body: JSON.stringify({ data: [{ id: 'm' }] }) })
+    const ctx = await harness()
+
+    const failure = ctx.llm.discoverModels('llm-pi-ai', { baseURL: server.url, api: 'google-generative-ai' })
+    await expect(failure).rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
+    await expect(failure).rejects.toThrow(/no "models" array/)
+    expect(server.headers[0]?.['x-goog-api-key']).toBeUndefined()
   })
 
   it('prefers the standard data array when both supported formats are present', async () => {
@@ -379,7 +460,7 @@ describe('draft-provider model discovery', () => {
       .rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
   })
 
-  it.each(['azure-openai-responses', 'openai-codex-responses', 'google-generative-ai'])(
+  it.each(['azure-openai-responses', 'openai-codex-responses'])(
     'says it cannot interrogate %s rather than guessing a shape',
     async (api) => {
       // Azure authenticates with an `api-key` header and an `api-version`

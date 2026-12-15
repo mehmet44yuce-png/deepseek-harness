@@ -12,7 +12,7 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../client/locale"
+      "path": "../../client/locale/tsconfig.client.json"
     },
     {
       "path": "../cordis-client-runner"
@@ -39,7 +39,7 @@
       "path": "../../client/ui-slots"
     },
     {
-      "path": "../../client/ui-tool"
+      "path": "../../client/ui-tool/tsconfig.client.json"
     }
   ]
 }

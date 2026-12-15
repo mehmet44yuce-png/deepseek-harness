@@ -1,15 +1,16 @@
 import {
-  useLayoutEffect, useMemo, useRef, useState,
-  type FocusEvent, type MouseEvent, type ReactNode,
+  useCallback, useLayoutEffect, useMemo, useRef, useState,
+  type FocusEvent, type MouseEvent, type ReactNode, type RefObject,
 } from 'react'
 import {
-  DisclosureRow, IconChevronRightOutline14, StateDot,
+  DisclosureRow, IconChevronRightOutlineRegular, StateDot,
   type DisclosureRowProps, type StateDotState,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionListState, SessionTarget } from '@deepseek-ai/dsh-api-session-controller/client'
 import { shallowEqual } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type { WorkflowRunKey } from './locales.ts'
 import type {
   WorkflowRunMemberData, WorkflowRunPhaseData, WorkflowRunStatus,
@@ -179,22 +180,23 @@ function phaseStatusSummary(members: readonly WorkflowRunMemberData[], t: Workfl
   return visible.map(status => statusCount(status, count(status), t)).join(' · ')
 }
 
+type ChildMode = Exclude<SessionTarget, SessionId>['mode']
+
 function navigableMembers(
   sessions: SessionListState,
   phases: readonly WorkflowRunPhaseData[],
   parentId: SessionId,
-): readonly SessionId[] {
-  const ordinary = new Set(sessions.ids)
-  const result: SessionId[] = []
+  statuses: SessionStatusSnapshot,
+): ReadonlyMap<SessionId, ChildMode> {
+  const result = new Map<SessionId, ChildMode>()
   for (const phase of phases) {
     for (const member of phase.members) {
-      const summary = sessions.byId[member.childId]
+      const child = sessions.byId[member.childId]
+      const identity = sessions.projectionsBySession[member.childId]?.values.subagent
       if (member.status === 'running'
-        && ordinary.has(member.childId)
-        && summary?.origin === 'subagent'
-        && summary.parentId === parentId
-        && summary.running) {
-        result.push(member.childId)
+        && child?.parentId === parentId && identity !== undefined && identity !== null
+        && (statuses.get(child.id)?.running ?? child.running)) {
+        result.set(member.childId, identity.mode)
       }
     }
   }
@@ -212,7 +214,7 @@ function RunHeader({ children, count, name, onToggle, open, status, t }: {
 }) {
   return (
     <StatusDisclosure
-      icon={<IconChevronRightOutline14 />}
+      icon={<IconChevronRightOutlineRegular />}
       title={t('run.title', { name })}
       open={open}
       onToggle={onToggle}
@@ -220,6 +222,8 @@ function RunHeader({ children, count, name, onToggle, open, status, t }: {
       previewChevron={false}
       keepContentWhenOpen
       rowClassName={css.runHeader}
+      contentClassName={css.headerContent}
+      contentLayoutClassName={css.headerContentLayout}
       leadingClassName={css.runLeading}
       titleClassName={css.runTitle}
       collapsedContent={(
@@ -238,13 +242,14 @@ function RunHeader({ children, count, name, onToggle, open, status, t }: {
   )
 }
 
-function MemberRow({ member, navigable, openSession, parentSessionId, t }: {
+function MemberRow({ member, mode, openSession, parentSessionId, t }: {
   readonly member: WorkflowRunMemberData
-  readonly navigable: boolean
+  readonly mode: ChildMode | undefined
   readonly openSession: WorkflowRunInjected['openSession']
   readonly parentSessionId: SessionId
   readonly t: WorkflowRunPanelProps['t']
 }) {
+  const navigable = mode !== undefined
   const name = readableMember(member.label, t)
   const [focused, setFocused] = useState(false)
   const renderButton = navigable || focused
@@ -269,12 +274,12 @@ function MemberRow({ member, navigable, openSession, parentSessionId, t }: {
       tabIndex={navigable ? undefined : -1}
       onFocus={() => { setFocused(true) }}
       onBlur={() => { setFocused(false) }}
-      onClick={navigable
+      onClick={mode !== undefined
         ? () => {
           openSession({
             parentSessionId,
             childSessionId: member.childId,
-            mode: 'one-shot',
+            mode,
           })
         }
         : undefined}
@@ -294,7 +299,7 @@ function PhaseSection({
   readonly open: boolean
   readonly pendingCleanCollapse: boolean
   readonly phase: WorkflowRunPhaseData
-  readonly navigable: readonly SessionId[]
+  readonly navigable: ReadonlyMap<SessionId, ChildMode>
   readonly openSession: WorkflowRunInjected['openSession']
   readonly parentSessionId: SessionId
   readonly t: WorkflowRunPanelProps['t']
@@ -305,7 +310,7 @@ function PhaseSection({
       onMouseDownCapture={pendingCleanCollapse ? preventPendingHeaderFocus : undefined}
     >
       <StatusDisclosure
-        icon={<IconChevronRightOutline14 />}
+        icon={<IconChevronRightOutlineRegular />}
         title={readablePhase(phase.phase, t)}
         open={open}
         onToggle={onToggle}
@@ -313,6 +318,8 @@ function PhaseSection({
         previewChevron={false}
         keepContentWhenOpen
         rowClassName={css.phaseHeader}
+        contentClassName={css.headerContent}
+        contentLayoutClassName={css.headerContentLayout}
         leadingClassName={css.phaseLeading}
         titleClassName={css.phaseTitle}
         collapsedContent={(
@@ -328,7 +335,7 @@ function PhaseSection({
             <MemberRow
               key={member.seq}
               member={member}
-              navigable={navigable.includes(member.childId)}
+              mode={navigable.get(member.childId)}
               openSession={openSession}
               parentSessionId={parentSessionId}
               t={t}
@@ -340,8 +347,45 @@ function PhaseSection({
   )
 }
 
+/** One phase of the run, with its content registration, blur settle, and toggle bound to its own key. */
+function PhaseItem({ phase, disclosure, navigable, openSession, parentSessionId, t, contentRefs, onSettleBlur, onToggle }: {
+  readonly phase: WorkflowRunPhaseData
+  readonly disclosure: DisclosureState
+  readonly navigable: ReadonlyMap<SessionId, ChildMode>
+  readonly openSession: WorkflowRunInjected['openSession']
+  readonly parentSessionId: SessionId
+  readonly t: WorkflowRunPanelProps['t']
+  readonly contentRefs: RefObject<Map<string, HTMLDivElement>>
+  readonly onSettleBlur: (key: string, event: FocusEvent<HTMLDivElement>) => void
+  readonly onToggle: (key: string) => void
+}) {
+  const { key } = phase
+  const contentRef = useCallback((element: HTMLDivElement | null): void => {
+    if (element === null) contentRefs.current.delete(key)
+    else contentRefs.current.set(key, element)
+  }, [contentRefs, key])
+  const contentBlur = useCallback((event: FocusEvent<HTMLDivElement>): void => {
+    onSettleBlur(key, event)
+  }, [key, onSettleBlur])
+  const toggle = useCallback((): void => { onToggle(key) }, [key, onToggle])
+  return (
+    <PhaseSection
+      contentRef={contentRef}
+      onContentBlur={contentBlur}
+      onToggle={toggle}
+      open={disclosure.open}
+      pendingCleanCollapse={disclosure.pendingCleanCollapse}
+      phase={phase}
+      navigable={navigable}
+      openSession={openSession}
+      parentSessionId={parentSessionId}
+      t={t}
+    />
+  )
+}
+
 /** Render one durable workflow run with status-driven run and phase disclosure. */
-export function WorkflowRunPanel({ node, sessionId, useSessions, openSession, t }: WorkflowRunPanelProps) {
+export function WorkflowRunPanel({ node, sessionId, useSessions, useSessionStatus, openSession, t }: WorkflowRunPanelProps) {
   const phaseFacts = useMemo(() => node.data.phases.map(phase => (
     [phase.key, phaseDisclosureFacts(phase)] as const
   )), [node.data.phases])
@@ -356,8 +400,9 @@ export function WorkflowRunPanel({ node, sessionId, useSessions, openSession, t 
   }))
   const runContentRef = useRef<HTMLDivElement>(null)
   const phaseContentRefs = useRef(new Map<string, HTMLDivElement>())
+  const statuses = useSessionStatus(value => value)
   const navigable = useSessions(
-    sessions => navigableMembers(sessions, node.data.phases, sessionId),
+    sessions => navigableMembers(sessions, node.data.phases, sessionId, statuses),
     shallowEqual,
   )
 
@@ -391,7 +436,7 @@ export function WorkflowRunPanel({ node, sessionId, useSessions, openSession, t 
     })
   }, [disclosures.run.open, phaseFacts, runFacts])
 
-  const toggleRun = (): void => {
+  const toggleRun = useCallback((): void => {
     setDisclosures(current => ({
       ...current,
       run: {
@@ -400,8 +445,8 @@ export function WorkflowRunPanel({ node, sessionId, useSessions, openSession, t 
         pendingCleanCollapse: false,
       },
     }))
-  }
-  const togglePhase = (key: string): void => {
+  }, [])
+  const togglePhase = useCallback((key: string): void => {
     setDisclosures((current) => {
       const phases = new Map(current.phases)
       const phase = existingPhaseState(phases, key)
@@ -412,7 +457,7 @@ export function WorkflowRunPanel({ node, sessionId, useSessions, openSession, t 
       })
       return { ...current, phases }
     })
-  }
+  }, [])
   const settleRunBlur = (event: FocusEvent<HTMLDivElement>): void => {
     if (event.currentTarget.contains(event.relatedTarget)) return
     setDisclosures((current) => {
@@ -420,7 +465,7 @@ export function WorkflowRunPanel({ node, sessionId, useSessions, openSession, t 
       return run === current.run ? current : { ...current, run }
     })
   }
-  const settlePhaseBlur = (key: string, event: FocusEvent<HTMLDivElement>): void => {
+  const settlePhaseBlur = useCallback((key: string, event: FocusEvent<HTMLDivElement>): void => {
     if (event.currentTarget.contains(event.relatedTarget)) return
     setDisclosures((current) => {
       const phase = existingPhaseState(current.phases, key)
@@ -430,7 +475,7 @@ export function WorkflowRunPanel({ node, sessionId, useSessions, openSession, t 
       phases.set(key, next)
       return { ...current, phases }
     })
-  }
+  }, [])
 
   return (
     <section
@@ -456,21 +501,17 @@ export function WorkflowRunPanel({ node, sessionId, useSessions, openSession, t 
               const facts = phaseDisclosureFacts(phase)
               const disclosure = disclosures.phases.get(phase.key) ?? initialDisclosureState(facts)
               return (
-                <PhaseSection
+                <PhaseItem
                   key={phase.key}
-                  contentRef={(element) => {
-                    if (element === null) phaseContentRefs.current.delete(phase.key)
-                    else phaseContentRefs.current.set(phase.key, element)
-                  }}
-                  onContentBlur={(event) => { settlePhaseBlur(phase.key, event) }}
-                  onToggle={() => { togglePhase(phase.key) }}
-                  open={disclosure.open}
-                  pendingCleanCollapse={disclosure.pendingCleanCollapse}
                   phase={phase}
+                  disclosure={disclosure}
                   navigable={navigable}
                   openSession={openSession}
                   parentSessionId={sessionId}
                   t={t}
+                  contentRefs={phaseContentRefs}
+                  onSettleBlur={settlePhaseBlur}
+                  onToggle={togglePhase}
                 />
               )
             })}

@@ -81,6 +81,17 @@ export class TestWorkspaces implements IWorkspaces {
   }
 
   /**
+   * Initialize the default Workspace through a test stub; defaults to an ineligible first use.
+   * @param signal - caller lifetime.
+   * @returns the stubbed Workspace, or undefined when initialization is ineligible.
+   */
+  async initializeDefault(signal?: AbortSignal): Promise<WorkspaceView | undefined> {
+    this.calls.push({ method: 'initializeDefault', args: [signal] })
+    const stub = this.stubs.get('initializeDefault')
+    return await (stub?.(signal) as Promise<WorkspaceView | undefined> | undefined)
+  }
+
+  /**
    * Rename a Workspace (recorded). The default echoes a minimal view.
    * @param workspaceId - target workspace.
    * @param title - new title.
@@ -157,6 +168,65 @@ export class TestWorkspaces implements IWorkspaces {
     }
     await this.update((draft) => {
       draft.archivedSessionIds = draft.archivedSessionIds.filter(id => id !== sessionId)
+    })
+  }
+
+  /**
+   * Archive a Workspace's unarchived sessions (recorded). The default mirrors
+   * the production face's observable effect: those ids join the archive set
+   * and leave the pin set.
+   * @param workspaceId - workspace whose sessions are archived.
+   * @returns the newly archived session ids.
+   */
+  async archiveAllSessions(workspaceId: WorkspaceId): Promise<readonly SessionId[]> {
+    this.calls.push({ method: 'archiveAllSessions', args: [workspaceId] })
+    const stub = this.stubs.get('archiveAllSessions')
+    if (stub !== undefined) return await (stub(workspaceId) as Promise<readonly SessionId[]>)
+    const snapshot = this.list.getSnapshot()
+    const archived = new Set(snapshot.archivedSessionIds)
+    const added = (snapshot.items.find(item => item.workspaceId === workspaceId)?.sessionIds ?? [])
+      .filter(id => !archived.has(id))
+    await this.update((draft) => {
+      draft.archivedSessionIds = [...draft.archivedSessionIds, ...added]
+      draft.pinnedSessionIds = draft.pinnedSessionIds.filter(id => !added.includes(id))
+    })
+    return added
+  }
+
+  /**
+   * Pin a session (recorded). The default mirrors the production face's
+   * observable effect: the id leads the list state's pin set.
+   * @param sessionId - session to pin.
+   */
+  async pinSession(sessionId: SessionId): Promise<void> {
+    this.calls.push({ method: 'pinSession', args: [sessionId] })
+    const stub = this.stubs.get('pinSession')
+    if (stub !== undefined) {
+      await (stub(sessionId) as Promise<void>)
+      return
+    }
+    await this.update((draft) => {
+      draft.pinnedSessionIds = [
+        sessionId,
+        ...draft.pinnedSessionIds.filter(id => id !== sessionId),
+      ]
+    })
+  }
+
+  /**
+   * Unpin a session (recorded). The default mirrors the production face's
+   * observable effect: the id leaves the list state's pin set.
+   * @param sessionId - session to unpin.
+   */
+  async unpinSession(sessionId: SessionId): Promise<void> {
+    this.calls.push({ method: 'unpinSession', args: [sessionId] })
+    const stub = this.stubs.get('unpinSession')
+    if (stub !== undefined) {
+      await (stub(sessionId) as Promise<void>)
+      return
+    }
+    await this.update((draft) => {
+      draft.pinnedSessionIds = draft.pinnedSessionIds.filter(id => id !== sessionId)
     })
   }
 }

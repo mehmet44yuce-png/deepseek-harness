@@ -17,9 +17,9 @@ export class DesktopHostProcess extends Host {
     fixture.taskQueries.push({ at: Date.now(), action, active: result })
     return result
   }
-  constructor(node, runtime, project, _inspectPort, environment, onFailure) {
+  constructor(node, runtime, project, options) {
     // Port zero lets the OS allocate the development inspector; no fixed listener is acquired.
-    super(node, runtime, project, 0, environment, onFailure)
+    super(node, runtime, project, { ...options, inspectPort: 0 })
     fixture.host = this
   }
   async start() {

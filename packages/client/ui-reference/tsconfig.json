@@ -24,6 +24,9 @@
       "path": "../../context/session-reference"
     },
     {
+      "path": "../../core/session"
+    },
+    {
       "path": "../../typert/protocol"
     },
     {
@@ -33,7 +36,10 @@
       "path": "../connection/tsconfig.client.json"
     },
     {
-      "path": "../locale"
+      "path": "../locale/tsconfig.client.json"
+    },
+    {
+      "path": "../store"
     },
     {
       "path": "../ui-input-trigger"
@@ -42,10 +48,19 @@
       "path": "../ui-primitives"
     },
     {
+      "path": "../ui-conversation/tsconfig.client.json"
+    },
+    {
+      "path": "../ui-renderer"
+    },
+    {
       "path": "../ui-slots"
     },
     {
       "path": "../ui-sidebar-right"
+    },
+    {
+      "path": "../ui-workspace/tsconfig.client.json"
     }
   ]
 }

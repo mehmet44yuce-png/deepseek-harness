@@ -16,16 +16,16 @@
  * redundancy. */
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
-import { SlotCore, StaleAuthorizationError, standardHookPropName } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore, StaleAuthorizationError, standardHookPropName } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   HostObservable, LiveCompositionNode, LocaleFace, OwnerOf, RegisterFactory, SlotEntryDef, SlotMap, SlotRenderer, SlotRendererHost,
   RootStandardSourceContribution, ScopedStandardSourceBinding, SlotScope, SlotScopeAdapter, SlotSpec,
   StandardSourceBinding, StoredFactory,
   StoreDecl, StoreFactory, StoredEntry, StoreInstanceLike,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import { SlotAssemblyError } from './errors.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /**
      * The built-in render-tree root hole (seeded by SlotCore): the one slot the
@@ -97,17 +97,10 @@ interface ErasedRegisterOptions {
   /** Declared dictionary namespace (the renderer synthesizes the `t` seat from it). */
   locale?: string
   registrant?: string
+  module?: string | undefined
 }
 
-interface ErasedFactoryOptions {
-  name: string
-  scope: SlotScope
-  children?: Record<string, SlotSpec<SlotEntryDef>>
-  store?: StoreDecl
-  inject?: (...args: never[]) => Record<string, unknown>
-  locale?: string
-  slots?: Record<string, { scope: SlotScope }>
-}
+type ErasedFactoryOptions = Omit<StoredFactory, 'component' | 'registrant' | 'module'>
 
 /** Erased core call face (the service re-erases at its own boundary; the core's typed face targets end callers). */
 interface ErasedCore { register(options: object, component: unknown): () => void }
@@ -115,6 +108,32 @@ interface ErasedFactoryCore { registerFactory(options: object, component: unknow
 
 /** One synchronous effect installed while an injected slot declaration is live. */
 type SlotInjectionEffect = (() => void) | Iterable<() => void, void, void>
+
+/**
+ * Name the Loader entry that owns a calling Context: the nearest fiber, walking
+ * up through nested plugins, that the Loader attached an entry to.
+ * @param ctx - the caller's Context.
+ * @returns the entry's module name, which the client module system sets to the package name.
+ */
+function entryName(ctx: Context): string | undefined {
+  // The Loader augments fibers with `entry`; this package does not depend on the Loader's types.
+  let fiber = ctx.fiber as EntryFiber
+  for (;;) {
+    if (fiber.entry !== undefined) {
+      // A Loader entry may use the package's /client alias; @scope/client is itself a package name.
+      return fiber.entry.options.name.replace(/^((?:@[^/]+\/)?[^@/]+)\/client$/, '$1')
+    }
+    const parent = fiber.parent.fiber
+    if (parent === fiber) return undefined
+    fiber = parent
+  }
+}
+
+/** The fiber members {@link entryName} reads: the Loader's entry and the parent chain ending at the root fiber. */
+interface EntryFiber {
+  readonly entry?: { readonly options: { readonly name: string } } | undefined
+  readonly parent: { readonly fiber: EntryFiber }
+}
 
 /** cordis Service layer of the slot system; see the module doc for the split with SlotCore. */
 export class SlotRegistry extends Service {
@@ -352,16 +371,17 @@ export class SlotRegistry extends Service {
   }
 
   /**
-   * Bind scoped Store instances to one owner Context lifetime. Cleanup drops
-   * only materialized in-memory instances; persisted state belongs to the
-   * durable scope key. Rebinding the same key transfers cleanup ownership to
-   * the newest Context generation.
+   * Bind scoped Store instances to one Context generation. Rebinding the key
+   * drops the previous generation's memory instances before the new owner can
+   * resolve them. Cleanup never clears persisted state, which belongs to the
+   * durable scope key, or drops a replacement generation's instances.
    *
    * @param binding - materialized scope identity and its owning Context.
    */
   bindStoreScope(binding: Pick<ScopedStandardSourceBinding, 'key' | 'ctx'>): void {
     const current = this._storeScopeOwners.get(binding.key)
     if (current === binding.ctx) return
+    if (current !== undefined) this.releaseStoreScope(binding.key)
     this._storeScopeOwners.set(binding.key, binding.ctx)
     binding.ctx.effect(() => () => {
       if (this._storeScopeOwners.get(binding.key) !== binding.ctx) return
@@ -482,11 +502,12 @@ export class SlotRegistry extends Service {
       ...options,
       ...(store !== undefined ? { store } : {}),
       ...(registrant !== undefined ? { registrant } : {}),
+      module: entryName(this.ctx),
     }
     // Core write first: all load-time validation (undeclared target,
     // duplicate declaration, kind conflicts, cross-scope handle) throws
     // there before this layer commits anything.
-    const dispose = (this._core as unknown as ErasedCore).register(erased, component)
+    const dispose = (this._core as ErasedCore).register(erased, component)
     if (store !== undefined) {
       const scope = (this._core.specDynamic(options.name) as SlotSpec<SlotEntryDef>).scope
       this._acquire(store, scope)
@@ -505,8 +526,9 @@ export class SlotRegistry extends Service {
     const erased = {
       ...options,
       ...(registrant === undefined ? {} : { registrant }),
+      module: entryName(this.ctx),
     }
-    const dispose = (this._core as unknown as ErasedFactoryCore).registerFactory(erased, component)
+    const dispose = (this._core as ErasedFactoryCore).registerFactory(erased, component)
     const definition = this._core.factory(options.name)
     if (definition === undefined) throw new Error(`slot factory "${options.name}" disappeared during registration`)
     if (definition.store !== undefined && typeof definition.store !== 'function') {
@@ -550,7 +572,7 @@ export class SlotRegistry extends Service {
       storeOf: (entry, scopeBinding) =>
         entry.store === undefined
           ? undefined
-          : this.resolveStore(entry.store as unknown as EngineStoreHandle, scopeBinding),
+          : this.resolveStore(entry.store as EngineStoreHandle, scopeBinding),
       factoryStoreOf: (definition, scopeBinding, occurrence) =>
         this.resolveFactoryStore(definition, scopeBinding, occurrence),
       retainFactoryOccurrence: (definition, occurrence) =>
@@ -570,7 +592,7 @@ export class SlotRegistry extends Service {
   /** Validate and atomically publish the current root contribution roster. */
   private rebuildRootBinding(): void {
     const hooks: Record<string, HostObservable<unknown>> = {}
-    const keyedHooks: Record<string, import('@deepseek-ai/dsh-client-ui-slots').KeyedStandardSource> = {}
+    const keyedHooks: Record<string, import('@deepseek-ai/dsh-client-ui-slots/client').KeyedStandardSource> = {}
     const props: Record<string, unknown> = {}
     const finalProps = new Set<string>()
     for (const contribution of this._rootContributions) {

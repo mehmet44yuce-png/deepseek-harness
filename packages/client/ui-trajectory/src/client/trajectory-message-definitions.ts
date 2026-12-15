@@ -8,8 +8,7 @@ import { trajectoryNode } from './trajectory-definition-common.ts'
 import { contextForm, contextProducer } from './trajectory-event-projection.ts'
 
 /* jscpd:ignore-start -- Target-owned Definitions intentionally keep their event
- * state machines independent; see ../../../../../.agents/notes/implemented/
- * architecture/2026-08-09-client-conversation-node-assembly.md. */
+ * state machines independent. See ../../../../../docs/subsystems/conversation.md. */
 interface InboxIdentity {
   readonly id: string
 }
@@ -136,10 +135,24 @@ const trajectoryInboxDefinition: ConversationNodeDefinition<InboxState> = {
 const trajectoryMessageDefinition: ConversationNodeDefinition<MessageNode> = {
   kind: 'trajectory-input-message',
   target: 'trajectory',
-  match: event => event.type === 'user/message'
-    ? { id: String(event.seq), role: 'start' }
-    : null,
+  match: (event) => {
+    return event.type === 'user/message' || event.type === 'developer/message'
+      ? { id: String(event.seq), role: 'start' }
+      : null
+  },
   start: (_context, match, reader) => {
+    if (match.event.type === 'developer/message') {
+      const { seq, time, data: { message } } = match.event
+      return {
+        kind: 'context',
+        seq,
+        time,
+        content: message.content,
+        source: message.source,
+        producer: contextProducer(message.source),
+        form: contextForm(message.source),
+      }
+    }
     if (match.event.type !== 'user/message') {
       throw new Error('trajectory-input-message start requires user/message')
     }
